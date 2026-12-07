@@ -241,11 +241,17 @@
                         <h3 class="text-base sm:text-lg font-bold text-white">Lirik Interaktif</h3>
                         <p class="text-xs text-slate-400">Klik ikon speaker untuk mendengar pelafalan per baris, atau klik kata untuk arti kamus.</p>
                     </div>
-                    <label class="inline-flex items-center gap-2.5 cursor-pointer bg-slate-950 px-3.5 py-2 rounded-xl border border-slate-800 hover:border-slate-700 transition">
-                        <input type="checkbox" id="toggle-translation" checked onchange="renderLyrics()" class="sr-only peer">
-                        <div class="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all relative peer-checked:bg-indigo-600"></div>
-                        <span class="text-xs font-medium text-slate-300">Terjemahan Indonesia</span>
-                    </label>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button id="retranslate-btn" onclick="retranslateCurrentSong()" title="Perbarui terjemahan lirik lagu ini" class="hidden items-center gap-1.5 bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/30 px-3 py-2 rounded-xl text-xs font-semibold transition">
+                            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                            <span>Terjemahkan Ulang</span>
+                        </button>
+                        <label class="inline-flex items-center gap-2.5 cursor-pointer bg-slate-950 px-3.5 py-2 rounded-xl border border-slate-800 hover:border-slate-700 transition">
+                            <input type="checkbox" id="toggle-translation" checked onchange="renderLyrics()" class="sr-only peer">
+                            <div class="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all relative peer-checked:bg-indigo-600"></div>
+                            <span class="text-xs font-medium text-slate-300">Terjemahan Indonesia</span>
+                        </label>
+                    </div>
                 </div>
 
                 <!-- Lyrics Container -->
@@ -1130,6 +1136,18 @@
             levelBadge.textContent = currentSong.level;
             levelBadge.className = `text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${getLevelBadgeClass(currentSong.level)}`;
 
+            // Show re-translate button for custom songs
+            const retranslateBtn = document.getElementById('retranslate-btn');
+            if (retranslateBtn) {
+                if (currentSong.id.startsWith('custom-')) {
+                    retranslateBtn.classList.remove('hidden');
+                    retranslateBtn.classList.add('inline-flex');
+                } else {
+                    retranslateBtn.classList.add('hidden');
+                    retranslateBtn.classList.remove('inline-flex');
+                }
+            }
+
             renderSongList();
             renderLyrics();
             renderVocab();
@@ -1567,7 +1585,7 @@
 
         async function callGeminiText(userPrompt, systemInstruction) {
             const apiKey = getEffectiveApiKey();
-            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
             const payload = {
                 contents: [{ parts: [{ text: userPrompt }] }],
                 systemInstruction: { parts: [{ text: systemInstruction }] }
@@ -1578,6 +1596,61 @@
                 body: JSON.stringify(payload)
             });
             return result?.candidates?.[0]?.content?.parts?.[0]?.text || "Maaf, AI tidak memberikan respons.";
+        }
+
+        async function callGeminiJSON(userPrompt) {
+            const apiKey = getEffectiveApiKey();
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+            const payload = {
+                contents: [{ parts: [{ text: userPrompt }] }],
+                generationConfig: {
+                    responseMimeType: "application/json"
+                }
+            };
+            const result = await fetchWithBackoff(apiUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+            // Clean markdown code fences if present
+            return rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+        }
+
+        // Free Neural Translation Fallback (Google Translate GTX public endpoint)
+        async function translateLinesOnline(lines) {
+            try {
+                const joined = lines.join('\n');
+                const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=id&dt=t&q=${encodeURIComponent(joined)}`;
+                const res = await fetch(url);
+                if (!res.ok) throw new Error('Translate endpoint error');
+                const data = await res.json();
+                if (Array.isArray(data) && Array.isArray(data[0])) {
+                    const fullTranslated = data[0].map(segment => segment[0] || '').join('');
+                    const splitLines = fullTranslated.split('\n').map(s => s.trim());
+                    if (splitLines.length === lines.length && splitLines.every(Boolean)) {
+                        return splitLines;
+                    }
+                }
+            } catch (err) {
+                console.info('Terjemahan batch gagal, mencoba per baris:', err.message);
+            }
+
+            // Per-line fallback if newline splitting differs
+            const results = [];
+            for (const line of lines) {
+                try {
+                    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=id&dt=t&q=${encodeURIComponent(line)}`;
+                    const res = await fetch(url);
+                    if (!res.ok) throw new Error('Line translate error');
+                    const data = await res.json();
+                    const translated = data?.[0]?.map(seg => seg[0] || '').join('').trim();
+                    results.push(translated || translateLineLocally(line));
+                } catch (_) {
+                    results.push(translateLineLocally(line));
+                }
+            }
+            return results;
         }
 
         async function callGeminiJSON(userPrompt) {
@@ -1862,12 +1935,12 @@
                 example: `Used in lyric: "${word}"`
             };
         }
-
-        function generateLocalSongLesson(title, artist, lines) {
-            // 1. Build lyrics array with Indonesian glosses
-            const lyrics = lines.map(enLine => ({
+        async function generateLocalSongLesson(title, artist, lines) {
+            // 1. Translate lines using free online neural translation first, falling back to local dictionary
+            const translatedLines = await translateLinesOnline(lines);
+            const lyrics = lines.map((enLine, idx) => ({
                 en: enLine,
-                id: translateLineLocally(enLine)
+                id: translatedLines[idx] || translateLineLocally(enLine)
             }));
 
             // 2. Determine difficulty level heuristically
@@ -2120,14 +2193,14 @@ Pastikan minimal ada 4 item vocab, 4 item blanks, dan 3 item quiz.`;
                     genre: generated.genre || 'Custom Song',
                     emoji: '✨',
                     lyrics: generated.lyrics,
-                    vocab: Array.isArray(generated.vocab) && generated.vocab.length ? generated.vocab : generateLocalSongLesson(title, artist, lines).vocab,
-                    blanks: Array.isArray(generated.blanks) && generated.blanks.length ? generated.blanks : generateLocalSongLesson(title, artist, lines).blanks,
-                    quiz: Array.isArray(generated.quiz) && generated.quiz.length ? generated.quiz : generateLocalSongLesson(title, artist, lines).quiz
+                    vocab: Array.isArray(generated.vocab) && generated.vocab.length ? generated.vocab : (await generateLocalSongLesson(title, artist, lines)).vocab,
+                    blanks: Array.isArray(generated.blanks) && generated.blanks.length ? generated.blanks : (await generateLocalSongLesson(title, artist, lines)).blanks,
+                    quiz: Array.isArray(generated.quiz) && generated.quiz.length ? generated.quiz : (await generateLocalSongLesson(title, artist, lines)).quiz
                 };
             } catch (err) {
-                // Seamless automatic local fallback so user never gets stuck on an error screen
-                console.info('Menggunakan generator lokal otomatis karena API tidak tersedia:', err.message);
-                newSong = generateLocalSongLesson(title, artist, lines);
+                // Seamless automatic neural + local fallback so translations are always natural
+                console.info('Menggunakan mesin terjemahan otomatis karena Gemini API belum aktif:', err.message);
+                newSong = await generateLocalSongLesson(title, artist, lines);
                 usedFallback = true;
             }
 
@@ -2159,6 +2232,57 @@ Pastikan minimal ada 4 item vocab, 4 item blanks, dan 3 item quiz.`;
             submitBtn.disabled = false;
             submitBtn.innerHTML = `<i data-lucide="sparkles" class="w-4 h-4"></i><span>Proses Materi Belajar</span>`;
             lucide.createIcons();
+        }
+
+        async function retranslateCurrentSong() {
+            if (!currentSong || !currentSong.id.startsWith('custom-')) return;
+            const btn = document.getElementById('retranslate-btn');
+            btn.disabled = true;
+            btn.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i><span>Menerjemahkan...</span>`;
+            lucide.createIcons();
+
+            try {
+                const rawLines = currentSong.lyrics.map(l => l.en);
+                let updatedLyrics = null;
+
+                // Try Gemini first if API key is available
+                if (getEffectiveApiKey()) {
+                    try {
+                        const prompt = `Terjemahkan setiap baris lirik lagu Bahasa Inggris berjudul "${currentSong.title}" oleh "${currentSong.artist}" ini ke Bahasa Indonesia yang alami dan puitis. Balas HANYA JSON array berisi string terjemahan sejumlah ${rawLines.length} baris:\n${rawLines.join('\n')}`;
+                        const jsonStr = await callGeminiJSON(prompt);
+                        const arr = JSON.parse(jsonStr);
+                        if (Array.isArray(arr) && arr.length === rawLines.length) {
+                            updatedLyrics = rawLines.map((en, i) => ({ en, id: arr[i] }));
+                        }
+                    } catch (_) {
+                        // Fall through to online neural translation
+                    }
+                }
+
+                if (!updatedLyrics) {
+                    const translated = await translateLinesOnline(rawLines);
+                    updatedLyrics = rawLines.map((en, i) => ({ en, id: translated[i] }));
+                }
+
+                currentSong.lyrics = updatedLyrics;
+
+                // Update in localStorage
+                const savedSongs = JSON.parse(localStorage.getItem(STORAGE_CUSTOM_SONGS_KEY) || '[]');
+                const idx = savedSongs.findIndex(s => s.id === currentSong.id);
+                if (idx !== -1) {
+                    savedSongs[idx] = currentSong;
+                    localStorage.setItem(STORAGE_CUSTOM_SONGS_KEY, JSON.stringify(savedSongs));
+                }
+
+                renderLyrics();
+                showToast('Terjemahan lirik berhasil diperbarui!');
+            } catch (err) {
+                showToast('Gagal memperbarui terjemahan. Periksa koneksi internet Anda.');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = `<i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span>Terjemahkan Ulang</span>`;
+                lucide.createIcons();
+            }
         }
 
         function escapeHTML(str) {
