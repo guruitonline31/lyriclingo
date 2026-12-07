@@ -103,6 +103,12 @@
                     <span id="user-xp">0 XP</span>
                 </div>
 
+                <!-- API Key Quick Button -->
+                <button onclick="openApiKeyGuideModal()" title="Pengaturan & Cara Memasukkan Gemini API Key" class="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs sm:text-sm font-medium px-3 py-2 rounded-xl transition active:scale-95">
+                    <i data-lucide="key" class="w-4 h-4 text-amber-400"></i>
+                    <span class="hidden md:inline" id="header-api-status">API Key</span>
+                </button>
+
                 <!-- Custom Song Button -->
                 <button onclick="openCustomModal()" class="flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs sm:text-sm font-medium px-3.5 py-2 rounded-xl shadow-lg shadow-indigo-600/20 transition-all active:scale-95">
                     <i data-lucide="plus-circle" class="w-4 h-4"></i>
@@ -469,6 +475,62 @@
                     </button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- Gemini API Key Guide & Settings Modal -->
+    <div id="apikey-guide-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                        <i data-lucide="key" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-lg font-bold text-white">Cara Memasukkan Gemini API Key</h3>
+                        <p class="text-xs text-slate-400">Aktifkan terjemahan AI penuh & Tanya AI Tutor</p>
+                    </div>
+                </div>
+                <button onclick="closeApiKeyGuideModal()" class="text-slate-400 hover:text-white p-1">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <!-- Step-by-step instructions -->
+            <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-4 mb-4 space-y-2.5 text-xs sm:text-sm text-slate-300">
+                <p class="font-semibold text-indigo-300">Langkah Mendapatkan API Key Gratis:</p>
+                <ol class="list-decimal list-inside space-y-1.5 text-xs text-slate-300 leading-relaxed">
+                    <li>Buka <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="text-indigo-400 underline hover:text-indigo-300 font-medium">Google AI Studio (aistudio.google.com/apikey)</a> dan login dengan akun Google Anda.</li>
+                    <li>Klik tombol biru <strong>"Create API key"</strong> (Buat kunci API).</li>
+                    <li>Salin kode kunci yang muncul (biasanya diawali huruf <code class="bg-slate-800 px-1.5 py-0.5 rounded text-amber-300">AIzaSy...</code>).</li>
+                    <li>Tempelkan kode tersebut pada kolom di bawah ini lalu klik <strong>Simpan API Key</strong>.</li>
+                </ol>
+            </div>
+
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1.5">Tempel Gemini API Key Anda</label>
+                    <div class="flex gap-2">
+                        <input type="password" id="modal-gemini-key-input" placeholder="AIzaSy..." class="flex-1 bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-sm text-white">
+                        <button type="button" onclick="toggleKeyVisibility()" title="Tampilkan/Sembunyikan" class="px-3 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700 transition">
+                            <i id="eye-icon" data-lucide="eye" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between pt-2">
+                    <button type="button" onclick="clearUserApiKey()" class="text-xs text-rose-400 hover:text-rose-300 underline">
+                        Hapus API Key Tersimpan
+                    </button>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="closeApiKeyGuideModal()" class="px-4 py-2 rounded-xl text-sm text-slate-300 hover:bg-slate-800 transition">Tutup</button>
+                        <button type="button" onclick="saveApiKeyFromModal()" class="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-4 py-2 rounded-xl text-sm shadow-lg transition">
+                            <i data-lucide="check" class="w-4 h-4"></i>
+                            <span>Simpan API Key</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -873,6 +935,10 @@
         let quizAnswered = {}; // qIndex -> chosenOptionIndex
         let quizScore = 0;
 
+        // Pending delete confirmation state
+        let pendingDeleteSongId = null;
+        let deleteConfirmTimer = null;
+
         // ==========================================
         // 3. INITIALIZATION & NAVIGATION
         // ==========================================
@@ -888,11 +954,7 @@
             }
 
             // Load saved optional API key
-            const savedApiKey = localStorage.getItem(STORAGE_API_KEY) || '';
-            const keyInput = document.getElementById('custom-gemini-key');
-            if (keyInput && savedApiKey) {
-                keyInput.value = savedApiKey;
-            }
+            syncApiKeyInputs();
 
             document.getElementById('user-xp').textContent = `${userXP} XP`;
             lucide.createIcons();
@@ -965,9 +1027,12 @@
 
             container.innerHTML = filtered.map(song => {
                 const isSelected = song.id === currentSong.id;
+                const isCustom = song.id.startsWith('custom-');
+                const isConfirmingDelete = pendingDeleteSongId === song.id;
+
                 return `
                     <div onclick="selectSong('${song.id}')"
-                         class="cursor-pointer p-3 rounded-xl border transition-all flex items-center gap-3 ${
+                         class="group cursor-pointer p-3 rounded-xl border transition-all flex items-center gap-3 ${
                             isSelected
                             ? 'bg-indigo-600/20 border-indigo-500 shadow-md'
                             : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900'
@@ -980,13 +1045,72 @@
                                 <h4 class="text-sm font-bold text-white truncate">${song.title}</h4>
                             </div>
                             <p class="text-xs text-slate-400 truncate">${song.artist}</p>
-                            <span class="inline-block mt-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${getLevelBadgeClass(song.level)}">
-                                ${song.level}
-                            </span>
+                            <div class="flex items-center gap-1.5 mt-1">
+                                <span class="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full border ${getLevelBadgeClass(song.level)}">
+                                    ${song.level}
+                                </span>
+                                ${isCustom ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Custom</span>` : ''}
+                            </div>
                         </div>
+                        ${isCustom ? `
+                            <button onclick="deleteCustomSong(event, '${song.id}')"
+                                    title="${isConfirmingDelete ? 'Klik sekali lagi untuk menghapus permanen' : 'Hapus lagu ini'}"
+                                    class="shrink-0 p-2 rounded-lg border transition ${
+                                        isConfirmingDelete
+                                        ? 'bg-rose-600 border-rose-500 text-white text-[11px] font-semibold px-2.5'
+                                        : 'bg-slate-900/80 hover:bg-rose-600/20 border-slate-800 hover:border-rose-500/40 text-slate-400 hover:text-rose-400'
+                                    }">
+                                ${isConfirmingDelete ? 'Hapus?' : '<i data-lucide="trash-2" class="w-4 h-4"></i>'}
+                            </button>
+                        ` : ''}
                     </div>
                 `;
             }).join('');
+            lucide.createIcons();
+        }
+
+        function deleteCustomSong(event, songId) {
+            event.stopPropagation();
+
+            // Two-step inline confirmation (no browser confirm() dialog)
+            if (pendingDeleteSongId !== songId) {
+                pendingDeleteSongId = songId;
+                renderSongList();
+                showToast('Klik tombol "Hapus?" sekali lagi untuk mengonfirmasi.');
+                clearTimeout(deleteConfirmTimer);
+                deleteConfirmTimer = setTimeout(() => {
+                    pendingDeleteSongId = null;
+                    renderSongList();
+                }, 4000);
+                return;
+            }
+
+            clearTimeout(deleteConfirmTimer);
+            pendingDeleteSongId = null;
+
+            const idx = songsDatabase.findIndex(s => s.id === songId);
+            if (idx === -1) return;
+
+            const removedTitle = songsDatabase[idx].title;
+            songsDatabase.splice(idx, 1);
+
+            // Sync with localStorage
+            try {
+                const existingSaved = JSON.parse(localStorage.getItem(STORAGE_CUSTOM_SONGS_KEY) || '[]');
+                const updatedSaved = existingSaved.filter(s => s.id !== songId);
+                localStorage.setItem(STORAGE_CUSTOM_SONGS_KEY, JSON.stringify(updatedSaved));
+            } catch (err) {
+                console.warn('Gagal memperbarui localStorage saat menghapus lagu:', err);
+            }
+
+            // If the deleted song was currently selected, switch to the first available song
+            if (currentSong.id === songId && songsDatabase.length > 0) {
+                selectSong(songsDatabase[0].id);
+            } else {
+                renderSongList();
+            }
+
+            showToast(`Lagu "${removedTitle}" berhasil dihapus.`);
         }
 
         function selectSong(songId) {
@@ -1562,13 +1686,73 @@
             chevron.classList.toggle('rotate-180');
         }
 
+        function syncApiKeyInputs() {
+            const savedApiKey = localStorage.getItem(STORAGE_API_KEY) || '';
+            const customInput = document.getElementById('custom-gemini-key');
+            const modalInput = document.getElementById('modal-gemini-key-input');
+            const statusLabel = document.getElementById('header-api-status');
+
+            if (customInput) customInput.value = savedApiKey;
+            if (modalInput) modalInput.value = savedApiKey;
+            if (statusLabel) {
+                statusLabel.textContent = savedApiKey ? 'API Aktif' : 'API Key';
+            }
+        }
+
+        function openApiKeyGuideModal() {
+            syncApiKeyInputs();
+            const modal = document.getElementById('apikey-guide-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            lucide.createIcons();
+        }
+
+        function closeApiKeyGuideModal() {
+            const modal = document.getElementById('apikey-guide-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function toggleKeyVisibility() {
+            const input = document.getElementById('modal-gemini-key-input');
+            const eye = document.getElementById('eye-icon');
+            if (input.type === 'password') {
+                input.type = 'text';
+                eye.setAttribute('data-lucide', 'eye-off');
+            } else {
+                input.type = 'password';
+                eye.setAttribute('data-lucide', 'eye');
+            }
+            lucide.createIcons();
+        }
+
+        function saveApiKeyFromModal() {
+            const val = document.getElementById('modal-gemini-key-input').value.trim();
+            if (val) {
+                localStorage.setItem(STORAGE_API_KEY, val);
+                syncApiKeyInputs();
+                closeApiKeyGuideModal();
+                showToast('Gemini API Key berhasil disimpan!');
+            } else {
+                showToast('Masukkan kode API Key terlebih dahulu.');
+            }
+        }
+
+        function clearUserApiKey() {
+            localStorage.removeItem(STORAGE_API_KEY);
+            syncApiKeyInputs();
+            showToast('API Key dihapus, beralih ke Mode Analisis Lokal.');
+        }
+
         function saveUserApiKey() {
             const val = document.getElementById('custom-gemini-key').value.trim();
             if (val) {
                 localStorage.setItem(STORAGE_API_KEY, val);
+                syncApiKeyInputs();
                 showToast('API Key Gemini tersimpan di browser!');
             } else {
                 localStorage.removeItem(STORAGE_API_KEY);
+                syncApiKeyInputs();
                 showToast('API Key dihapus, menggunakan mode default.');
             }
         }
